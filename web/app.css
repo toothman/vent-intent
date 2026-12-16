@@ -1,0 +1,127 @@
+@import "tailwindcss" source(none);
+@source "./index.html";
+@source "./app.js";
+
+@theme {
+  --font-sans: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Night cellar with a breath of fresh air */
+  --color-ink: #081116;
+  --color-deep: #0c1a21;
+  --color-panel: #11232c;
+  --color-raised: #183340;
+  --color-line: #234452;
+  --color-muted: #86a8b3;
+  --color-text: #e7f4f6;
+  --color-breeze: #5eead4;    /* dry air, action, "on"   */
+  --color-amber: #ffb866;     /* inside                  */
+  --color-sky: #6cc7ff;       /* outside                 */
+  --color-sun: #ffd166;       /* attention               */
+  --color-rose: #ff7b72;      /* problem                 */
+
+  --animate-pop: pop 0.25s ease-out;
+  --animate-drift: drift 7s ease-in-out infinite;
+}
+
+@keyframes pop {
+  from { transform: translateY(8px) scale(0.98); opacity: 0; }
+  to   { transform: none; opacity: 1; }
+}
+
+@keyframes drift {
+  0%, 100% { transform: translateX(-6%); opacity: 0; }
+  20%, 70% { opacity: 1; }
+  100%     { transform: translateX(6%); }
+}
+
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-semibold
+         transition active:scale-[0.97] disabled:opacity-40 disabled:pointer-events-none cursor-pointer;
+}
+
+@layer base {
+  html { -webkit-tap-highlight-color: transparent; }
+  body {
+    @apply bg-ink text-text font-sans antialiased min-h-dvh;
+    background-image:
+      radial-gradient(56rem 28rem at 105% -8%, rgb(94 234 212 / 0.09), transparent 60%),
+      radial-gradient(48rem 30rem at -15% 108%, rgb(108 199 255 / 0.07), transparent 60%);
+    background-attachment: fixed;
+  }
+  input, select, button, textarea { font: inherit; }
+  [v-cloak] { display: none; }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-breeze; }
+}
+
+@layer components {
+  .card {
+    @apply rounded-3xl border border-line/70 bg-panel/80 p-5 shadow-xl shadow-black/30 backdrop-blur;
+  }
+  .card-title { @apply text-base font-bold leading-tight; }
+  .card-sub { @apply mt-1 text-sm text-muted text-pretty; }
+  .eyebrow { @apply text-xs font-semibold uppercase tracking-widest text-muted; }
+
+  .btn-primary { @apply btn bg-breeze text-ink hover:brightness-110; }
+  .btn-ghost { @apply btn border border-line bg-raised/50 text-text hover:bg-raised; }
+  .btn-danger { @apply btn border border-rose/40 bg-rose/10 text-rose hover:bg-rose/20; }
+
+  .field { @apply block; }
+  .label { @apply mb-1.5 block text-sm font-medium text-text; }
+  .hint { @apply mt-1.5 text-xs text-muted text-pretty; }
+  .input {
+    @apply w-full rounded-xl border border-line bg-deep px-3 py-2.5 text-sm text-text
+           placeholder:text-muted/50 transition focus:border-breeze focus:outline-none;
+  }
+  select.input { @apply appearance-none pr-9 bg-no-repeat; background-position: right 0.7rem center;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%2386a8b3' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+  /* Number with a unit behind it */
+  .unit { @apply relative; }
+  .unit > .input { @apply pr-12 tabular-nums; }
+  .unit > span { @apply pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-muted; }
+
+  /* Segmented control */
+  .seg { @apply inline-flex rounded-2xl border border-line bg-deep p-1; }
+  .seg > button {
+    @apply rounded-xl px-4 py-2 text-sm font-semibold text-muted transition cursor-pointer hover:text-text;
+  }
+  .seg > button[aria-pressed="true"] { @apply bg-breeze text-ink shadow; }
+
+  .chip { @apply inline-flex items-center gap-1.5 rounded-full border border-line bg-deep/80 px-2.5 py-1 text-xs font-medium text-muted; }
+  .dot { @apply inline-block size-2 shrink-0 rounded-full; }
+
+  /* Toggle switch */
+  .switch { @apply relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center; }
+  .switch > input { @apply sr-only; }
+  .switch > span { @apply absolute inset-0 rounded-full border border-line bg-raised transition; }
+  .switch > span::after {
+    content: ""; @apply absolute left-0.5 top-1/2 size-[1.35rem] -translate-y-1/2 rounded-full bg-text transition-transform;
+  }
+  .switch > input:checked + span { @apply border-breeze bg-breeze; }
+  .switch > input:checked + span::after { @apply translate-x-5 bg-ink; }
+  .switch > input:focus-visible + span { @apply outline-2 outline-offset-2 outline-breeze; }
+
+  /* Range slider */
+  .slider { @apply h-7 w-full cursor-pointer appearance-none bg-transparent; }
+  .slider::-webkit-slider-runnable-track { @apply h-2 rounded-full bg-raised; }
+  .slider::-moz-range-track { @apply h-2 rounded-full bg-raised; }
+  .slider::-webkit-slider-thumb {
+    @apply -mt-2 size-6 appearance-none rounded-full border-4 border-ink bg-breeze shadow-lg;
+  }
+  .slider::-moz-range-thumb { @apply size-5 rounded-full border-4 border-ink bg-breeze shadow-lg; }
+
+  .tab { @apply rounded-xl px-3.5 py-2 text-sm font-semibold text-muted transition cursor-pointer hover:text-text; }
+  .tab[aria-selected="true"] { @apply bg-raised text-text; }
+  .tab-bottom { @apply flex flex-1 flex-col items-center gap-1 py-2.5 text-[11px] font-semibold text-muted cursor-pointer; }
+  .tab-bottom[aria-selected="true"] { @apply text-breeze; }
+
+  /* Air streaks in the hero while the fans run */
+  .streak { @apply absolute h-px rounded-full bg-gradient-to-r from-transparent via-breeze/50 to-transparent animate-drift; }
+
+  .banner { @apply mt-4 flex flex-wrap items-center gap-3 rounded-2xl border px-4 py-3 text-sm; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .streak { animation: none; opacity: 0; }
+}

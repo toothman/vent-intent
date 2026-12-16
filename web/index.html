@@ -1,0 +1,633 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#081116">
+  <title>Vent Intent</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%2311232c'/%3E%3Cg fill='%235eead4'%3E%3Cpath d='M16 14c-1-5 0-9 5-11 3 2 3 7-2 11z'/%3E%3Cpath d='M16 14c-1-5 0-9 5-11 3 2 3 7-2 11z' transform='rotate(120 16 16)'/%3E%3Cpath d='M16 14c-1-5 0-9 5-11 3 2 3 7-2 11z' transform='rotate(240 16 16)'/%3E%3Ccircle cx='16' cy='16' r='3.5'/%3E%3C/g%3E%3C/svg%3E">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body class="pb-28 md:pb-12">
+<div id="app" v-cloak>
+
+  <!-- ================================================================ Header -->
+  <header class="sticky top-0 z-30 border-b border-line/50 bg-ink/80 backdrop-blur-xl">
+    <div class="mx-auto flex max-w-5xl items-center gap-3 px-4 py-3">
+      <div class="size-9 shrink-0"><fan-icon :speed="status ? status.fan.speed : 0"></fan-icon></div>
+      <div class="min-w-0 flex-1">
+        <h1 class="truncate text-lg font-bold leading-tight">{{ status ? status.name : 'Vent Intent' }}</h1>
+        <p class="truncate text-xs text-muted">
+          <template v-if="!status">verbinde …</template>
+          <template v-else>Vent Intent · {{ isCaptain ? 'Captain' : 'Crew' }}<span v-if="isCaptain && status.crew.length"> · {{ crewOnline }}/{{ status.crew.length }} Crew online</span></template>
+        </p>
+      </div>
+      <span class="dot !size-2.5" :class="offline ? 'bg-rose' : status ? 'bg-breeze' : 'bg-muted/40'" :title="offline ? 'Gerät nicht erreichbar' : 'Verbunden'"></span>
+      <nav v-if="ready && !setup" class="ml-3 hidden gap-1 md:flex" role="tablist">
+        <button v-for="t in tabs" :key="t.id" class="tab" role="tab" :aria-selected="tab === t.id" @click="tab = t.id">{{ t.label }}</button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- =============================================================== Banners -->
+  <div class="mx-auto max-w-5xl px-4">
+    <div v-if="offline" class="banner border-rose/40 bg-rose/10 text-rose">Gerät nicht erreichbar – neuer Versuch läuft …</div>
+    <div v-if="status && status.restart_required && !setup" class="banner border-sun/40 bg-sun/10 text-sun">
+      <span class="flex-1">Einige Änderungen (WLAN, Rolle, Name oder Pins) gelten erst nach einem Neustart.</span>
+      <button class="btn-ghost !py-1.5" @click="restart">Jetzt neu starten</button>
+    </div>
+    <div v-if="fwChanged" class="banner border-sky/40 bg-sky/10 text-sky">
+      <span class="flex-1">Neue Firmware läuft.</span>
+      <button class="btn-ghost !py-1.5" onclick="location.reload()">Seite neu laden</button>
+    </div>
+  </div>
+
+  <main v-if="ready" class="mx-auto max-w-5xl px-4 pt-5">
+
+    <!-- ================================================================ Setup -->
+    <section v-if="setup" class="mx-auto max-w-xl">
+      <div v-if="setupDone" class="card text-center">
+        <div class="mx-auto size-20"><fan-icon :speed="60"></fan-icon></div>
+        <h2 class="mt-4 text-2xl font-black">Gespeichert, bis gleich!</h2>
+        <p class="card-sub">Das Gerät startet neu und meldet sich in <b class="text-text">{{ draft.wifi.ssid }}</b> an.
+          Verbinde dich wieder mit deinem WLAN und öffne dann:</p>
+        <p class="mt-4 rounded-2xl border border-line bg-deep px-4 py-3 font-mono text-breeze">http://{{ draft.device.hostname }}.local</p>
+        <p class="hint">Klappt die Anmeldung nicht, öffnet das Gerät nach 30 Sekunden wieder das WLAN „{{ status.net.ap_ssid }}“.</p>
+      </div>
+
+      <div v-else class="card">
+        <p class="eyebrow">Einrichtung</p>
+        <h2 class="mt-1 text-2xl font-black">Ab ins WLAN</h2>
+        <p class="card-sub">Dieses Gerät ist noch in keinem Netz. Wähle dein WLAN, danach findest du es dort wieder. Alles Weitere stellst du später ein.</p>
+
+        <div class="mt-5 flex items-center justify-between">
+          <span class="label !mb-0">Netzwerk</span>
+          <button class="text-sm font-semibold text-breeze disabled:opacity-50" :disabled="scanning" @click="scan">{{ scanning ? 'sucht …' : 'Erneut suchen' }}</button>
+        </div>
+        <ul v-if="networks && networks.length" class="mt-2 max-h-56 divide-y divide-line/60 overflow-y-auto rounded-2xl border border-line bg-deep">
+          <li v-for="n in networks" :key="n.ssid">
+            <button class="flex w-full items-center gap-3 px-3.5 py-3 text-left text-sm hover:bg-raised/60" :class="draft.wifi.ssid === n.ssid ? 'bg-raised text-breeze' : ''" @click="draft.wifi.ssid = n.ssid">
+              <span class="flex-1 truncate font-medium">{{ n.ssid }}</span>
+              <span v-if="n.secure" class="text-xs text-muted">gesichert</span>
+              <span class="flex items-end gap-0.5" :title="n.rssi + ' dBm'">
+                <i v-for="b in 3" :key="b" class="w-1 rounded-sm" :class="[b <= bars(n.rssi) ? 'bg-breeze' : 'bg-line', b === 1 ? 'h-1.5' : b === 2 ? 'h-2.5' : 'h-3.5']"></i>
+              </span>
+            </button>
+          </li>
+        </ul>
+        <p v-else-if="networks" class="hint">Kein Netz gefunden. Trage den Namen von Hand ein.</p>
+
+        <div class="mt-4 grid gap-4">
+          <label class="field"><span class="label">WLAN-Name (SSID)</span>
+            <input class="input" v-model.trim="draft.wifi.ssid" autocapitalize="off" autocomplete="off" placeholder="Mein WLAN"></label>
+          <label class="field"><span class="label">Passwort</span>
+            <input class="input" type="password" v-model="draft.wifi.password" autocomplete="off"></label>
+          <label class="field"><span class="label">Name des Geräts</span>
+            <input class="input" v-model.trim="draft.device.name" maxlength="31"></label>
+          <div>
+            <span class="label">Rolle</span>
+            <div class="grid grid-cols-2 gap-2">
+              <button v-for="r in [{ id: 'captain', t: 'Captain', d: 'entscheidet, wann gelüftet wird' }, { id: 'crew', t: 'Crew', d: 'folgt einem Captain' }]" :key="r.id"
+                      class="rounded-2xl border p-3 text-left transition" :class="draft.device.role === r.id ? 'border-breeze bg-breeze/10' : 'border-line bg-deep hover:bg-raised/60'" @click="draft.device.role = r.id">
+                <span class="block text-sm font-bold">{{ r.t }}</span><span class="block text-xs text-muted">{{ r.d }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <button class="btn-primary mt-6 w-full" :disabled="!draft.wifi.ssid || saving.setup" @click="finishSetup">Speichern und verbinden</button>
+      </div>
+    </section>
+
+    <template v-else>
+
+    <!-- ================================================================= Live -->
+    <section v-show="tab === 'live'" class="grid grid-cols-1 gap-4 md:grid-cols-5">
+
+      <!-- Hero -->
+      <div class="card relative overflow-hidden" :class="isCaptain ? 'md:col-span-3' : 'md:col-span-5'">
+        <div v-if="status.fan.speed > 0" class="pointer-events-none absolute inset-0" aria-hidden="true">
+          <i class="streak left-[20%] top-[7%] w-2/5"></i>
+          <i class="streak left-[50%] top-[12%] w-1/3 [animation-delay:-2.5s]"></i>
+          <i class="streak left-[30%] top-[93%] w-1/2 [animation-delay:-4.5s]"></i>
+        </div>
+        <div class="relative flex items-center gap-5">
+          <div class="size-28 shrink-0 sm:size-36"><fan-icon :speed="status.fan.speed"></fan-icon></div>
+          <div class="min-w-0 flex-1">
+            <p class="eyebrow">{{ isCaptain ? (saved.control.mode === 'auto' ? 'Automatik' : saved.control.mode === 'manual' ? 'Manuell' : 'Aus') : 'Crew-Lüfter' }}</p>
+            <p class="mt-1 text-3xl font-black leading-tight sm:text-4xl" :class="active || ctl.test_left_s ? 'text-breeze' : ''">{{ headline }}</p>
+            <p class="mt-2 text-sm text-muted text-pretty">{{ reasonText }}</p>
+            <div class="mt-3 flex flex-wrap gap-2">
+              <span v-if="status.fan.has_tach" class="chip tabular-nums"><span class="dot" :class="status.fan.running ? 'bg-breeze' : 'bg-muted/40'"></span>{{ num(status.fan.rpm, 0) }} U/min</span>
+              <span v-if="ctl.quiet_now" class="chip">Ruhezeit</span>
+              <span v-if="ctl.test_left_s > 0" class="chip text-sun">Test noch {{ ctl.test_left_s }} s</span>
+              <span v-if="!status.fan.has_pwm" class="chip text-sun">kein Lüfter konfiguriert</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mode (captain) -->
+      <div v-if="isCaptain" class="card md:col-span-2">
+        <p class="eyebrow">Steuerung</p>
+        <div class="seg mt-3 w-full">
+          <button v-for="m in [['off', 'Aus'], ['auto', 'Auto'], ['manual', 'Manuell']]" :key="m[0]" class="flex-1"
+                  :aria-pressed="saved.control.mode === m[0] && ctl.boost_left_s === 0" @click="setMode(m[0])">{{ m[1] }}</button>
+        </div>
+
+        <div v-if="saved.control.mode === 'manual'" class="mt-4">
+          <div class="flex items-baseline justify-between">
+            <label for="manual" class="text-sm font-medium">Drehzahl</label>
+            <span class="text-lg font-bold tabular-nums">{{ manualLocal }} %</span>
+          </div>
+          <input id="manual" class="slider mt-1" type="range" min="0" max="100" step="5" v-model.number="manualLocal" @input="manualInput" @change="manualCommit">
+        </div>
+        <p v-else-if="saved.control.mode === 'auto'" class="mt-4 text-sm text-muted text-pretty">
+          Lüftet, sobald die Luftfeuchte über {{ num(saved.control.target_rh, 0) }} % liegt und die Außenluft mindestens {{ num(saved.control.dp_on) }} K trockener ist.
+        </p>
+        <p v-else class="mt-4 text-sm text-muted">Die Lüfter bleiben aus, bis du Auto oder Manuell wählst.</p>
+
+        <button v-if="ctl.boost_left_s > 0" class="btn-primary mt-4 w-full tabular-nums" @click="boost(false)">Boost beenden · {{ clock(ctl.boost_left_s) }}</button>
+        <button v-else class="btn-ghost mt-4 w-full" @click="boost(true)">Boost · {{ saved.control.boost_min }} min volle Kraft</button>
+      </div>
+
+      <!-- Dew point comparison -->
+      <div v-if="isCaptain" class="card md:col-span-5">
+        <div class="flex flex-wrap items-baseline justify-between gap-x-4">
+          <h2 class="card-title">Taupunkt-Vergleich</h2>
+          <p class="text-xs text-muted">Je niedriger der Taupunkt, desto weniger Wasser trägt die Luft.</p>
+        </div>
+
+        <div class="mt-4 grid grid-cols-2 gap-3 md:grid-cols-[1fr_1.2fr_1fr] md:items-stretch">
+          <div v-for="side in [{ k: 'inside', label: 'Innen', color: 'bg-amber' }, { k: 'outside', label: 'Außen', color: 'bg-sky' }]" :key="side.k"
+               class="min-w-0 rounded-2xl border border-line/70 bg-deep/70 p-3 sm:p-4" :class="side.k === 'outside' ? 'md:order-3' : ''">
+            <p class="flex items-center gap-2 text-sm font-semibold"><span class="h-1 w-4 rounded-full" :class="side.color"></span>{{ side.label }}</p>
+            <p class="mt-2 text-3xl font-black tabular-nums leading-none" :class="status[side.k].valid ? '' : 'text-muted/60'">{{ num(status[side.k].dp) }}<span class="ml-1 text-base font-semibold text-muted">°C</span></p>
+            <p class="mt-1 text-xs text-muted">Taupunkt</p>
+            <dl class="mt-3 grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1 text-[13px] tabular-nums sm:text-sm">
+              <dt class="truncate text-muted"><span class="sm:hidden">Temp.</span><span class="hidden sm:inline">Temperatur</span></dt><dd class="whitespace-nowrap text-right">{{ num(status[side.k].t) }} °C</dd>
+              <dt class="truncate text-muted">Feuchte</dt><dd class="whitespace-nowrap text-right">{{ num(status[side.k].rh, 0) }} %</dd>
+              <dt class="truncate text-muted">Wasser</dt><dd class="whitespace-nowrap text-right">{{ num(status[side.k].ah) }} g/m³</dd>
+            </dl>
+            <p class="mt-3 text-xs" :class="status[side.k].error || (!status[side.k].valid && status[side.k].source !== 'none') ? 'text-sun' : 'text-muted'">
+              <template v-if="status[side.k].source === 'none'">Keine Quelle gewählt</template>
+              <template v-else-if="status[side.k].error">{{ sourceLabel[status[side.k].source] }}: {{ status[side.k].error }}</template>
+              <template v-else-if="status[side.k].age_s < 0">{{ sourceLabel[status[side.k].source] }} · wartet auf Werte</template>
+              <template v-else>{{ sourceLabel[status[side.k].source] }} · vor {{ duration(status[side.k].age_s) }}<span v-if="!status[side.k].valid"> (veraltet)</span></template>
+            </p>
+          </div>
+
+          <!-- Meter -->
+          <div class="col-span-2 flex flex-col justify-center rounded-2xl border border-line/70 bg-deep/70 p-4 md:order-2 md:col-span-1">
+            <p class="text-center text-xs text-muted">Außenluft ist</p>
+            <p class="text-center text-3xl font-black tabular-nums leading-tight" :class="ctl.dp_diff === null ? 'text-muted/60' : ctl.dp_diff >= saved.control.dp_on ? 'text-breeze' : ''">
+              <template v-if="ctl.dp_diff === null">–</template>
+              <template v-else>{{ num(Math.abs(ctl.dp_diff)) }} K {{ ctl.dp_diff >= 0 ? 'trockener' : 'feuchter' }}</template>
+            </p>
+            <div class="relative mt-5 h-2.5 rounded-full bg-raised">
+              <div class="absolute inset-y-0 right-0 rounded-r-full bg-breeze/35" :style="{ left: meter.on }"></div>
+              <div class="absolute -inset-y-1 w-px bg-muted/70" :style="{ left: meter.zero }"></div>
+              <div class="absolute -inset-y-1 w-0.5 rounded bg-breeze" :style="{ left: meter.on }"></div>
+              <div v-if="meter.marker" class="absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-[3px] border-ink bg-text shadow transition-[left] duration-700" :style="{ left: meter.marker }"></div>
+            </div>
+            <div class="relative mt-2 h-4 text-[11px] text-muted">
+              <span class="absolute left-0">feuchter</span>
+              <span class="absolute -translate-x-1/2 whitespace-nowrap text-breeze" :style="{ left: meter.on }">ab {{ num(saved.control.dp_on) }} K lüften</span>
+              <span class="absolute right-0 hidden sm:block">trockener</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Fans -->
+      <div v-if="isCaptain" class="card md:col-span-5">
+        <div class="flex items-baseline justify-between">
+          <h2 class="card-title">Lüfter</h2>
+          <button class="text-sm font-semibold text-breeze" @click="tab = 'crew'">Crew verwalten</button>
+        </div>
+        <div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <component :is="f.url ? 'a' : 'div'" v-for="f in fans" :key="f.key" :href="f.url" target="_blank" rel="noopener"
+                     class="flex items-center gap-3 rounded-2xl border border-line/70 bg-deep/70 p-3" :class="[f.url ? 'transition hover:border-breeze/60' : '', f.enabled ? '' : 'opacity-50']">
+            <div class="size-12 shrink-0"><fan-icon :speed="f.online && f.present ? f.speed : 0" :dim="!f.online || !f.present"></fan-icon></div>
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-sm font-bold">{{ f.name }}</p>
+              <p class="truncate text-xs text-muted">{{ dirLabel[f.dir] }} · {{ f.sub }}</p>
+            </div>
+            <div class="text-right">
+              <template v-if="!f.enabled"><p class="text-xs text-muted">pausiert</p></template>
+              <template v-else-if="!f.present"><p class="text-xs text-muted">kein Lüfter</p></template>
+              <template v-else-if="f.online">
+                <p class="text-lg font-bold leading-tight tabular-nums">{{ f.speed }} %</p>
+                <p v-if="f.hasTach" class="text-xs tabular-nums" :class="f.speed > 0 && !f.running ? 'text-sun' : 'text-muted'">{{ num(f.rpm, 0) }} U/min</p>
+              </template>
+              <template v-else>
+                <p class="flex items-center justify-end gap-1.5 text-sm font-semibold text-rose"><span class="dot bg-rose"></span>offline</p>
+                <p class="text-xs text-muted">{{ f.error || 'wartet' }}</p>
+              </template>
+            </div>
+          </component>
+        </div>
+      </div>
+
+      <!-- History -->
+      <div v-if="isCaptain" class="card md:col-span-5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="card-title">Die letzten 24 Stunden</h2>
+            <p class="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
+              <span class="flex items-center gap-1.5"><i class="h-0.5 w-4 rounded bg-amber"></i>Innen</span>
+              <span class="flex items-center gap-1.5"><i class="w-4 border-t-2 border-dashed border-sky"></i>Außen</span>
+              <span class="flex items-center gap-1.5"><i class="size-2.5 rounded-sm bg-breeze/40"></i>Lüfter</span>
+            </p>
+          </div>
+          <div class="seg">
+            <button v-for="(m, k) in metrics" :key="k" class="!px-3 !py-1.5" :aria-pressed="metric === k" @click="metric = k">{{ m.label }}</button>
+          </div>
+        </div>
+        <p class="mt-4 text-xs text-muted">{{ metrics[metric].label }} in {{ metrics[metric].unit }}</p>
+        <history-chart class="mt-1" :history="history" :metric="metric"></history-chart>
+      </div>
+
+      <!-- Crew device: link to the captain -->
+      <div v-if="!isCaptain" class="card md:col-span-5">
+        <h2 class="card-title">Verbindung zum Captain</h2>
+        <dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+          <dt class="text-muted">Captain</dt><dd class="text-right">{{ ctl.captain || '–' }}</dd>
+          <dt class="text-muted">Letztes Kommando</dt><dd class="text-right tabular-nums">{{ ctl.cmd_age_s < 0 ? 'noch keines' : 'vor ' + duration(ctl.cmd_age_s) }}</dd>
+          <dt class="text-muted">Stoppt ohne Captain nach</dt><dd class="text-right tabular-nums">{{ saved.fan.failsafe_s ? duration(saved.fan.failsafe_s) : 'nie' }}</dd>
+        </dl>
+        <p class="hint">Trage dieses Gerät beim Captain unter „Crew“ ein: <span class="font-mono text-text">{{ status.net.hostname }}.local</span></p>
+      </div>
+    </section>
+
+    <!-- ================================================================= Crew -->
+    <section v-if="isCaptain" v-show="tab === 'crew'" class="grid grid-cols-1 gap-4">
+      <div class="card">
+        <h2 class="card-title">Crew</h2>
+        <p class="card-sub">Weitere Lüfter mit eigenem ESP32 und derselben Firmware, Rolle „Crew“. Der Captain schickt ihnen alle paar Sekunden die Drehzahl; bleibt er stumm, schalten sie von selbst ab.</p>
+
+        <div class="mt-4 grid gap-3">
+          <div v-for="(m, i) in draft.crew" :key="i" class="rounded-2xl border border-line/70 bg-deep/70 p-4">
+            <div class="flex items-center gap-3">
+              <span class="dot !size-2.5" :class="memberStatus(m.host)?.online ? 'bg-breeze' : 'bg-muted/40'"></span>
+              <p class="min-w-0 flex-1 truncate text-sm font-bold">{{ m.name || m.host || 'Neues Mitglied' }}
+                <span v-if="memberStatus(m.host)?.online" class="ml-1 font-normal text-muted">· Firmware {{ memberStatus(m.host).fw }} · {{ memberStatus(m.host).rssi }} dBm</span>
+                <span v-else-if="memberStatus(m.host)?.error" class="ml-1 font-normal text-sun">· {{ memberStatus(m.host).error }}</span>
+              </p>
+              <label class="switch" title="Aktiv"><input type="checkbox" v-model="m.enabled"><span></span></label>
+              <button class="rounded-lg p-1.5 text-muted hover:bg-rose/10 hover:text-rose" title="Entfernen" @click="draft.crew.splice(i, 1)">
+                <svg viewBox="0 0 20 20" class="size-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 5l10 10M15 5L5 15"/></svg>
+              </button>
+            </div>
+            <div class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <label class="field"><span class="label">Name</span><input class="input" v-model.trim="m.name" maxlength="31" placeholder="Zuluft Nord"></label>
+              <label class="field"><span class="label">Adresse</span><input class="input" v-model.trim="m.host" autocapitalize="off" placeholder="vent-intent-a1b2.local"></label>
+              <label class="field"><span class="label">Richtung</span>
+                <select class="input" v-model="m.dir"><option value="in">Zuluft (bläst herein)</option><option value="out">Abluft (bläst hinaus)</option></select></label>
+              <label class="field"><span class="label">Anteil an der Drehzahl</span>
+                <div class="unit"><input class="input" type="number" min="10" max="100" step="5" v-model.number="m.trim"><span>%</span></div></label>
+            </div>
+          </div>
+          <p v-if="!draft.crew.length" class="rounded-2xl border border-dashed border-line p-5 text-center text-sm text-muted">Noch keine Crew. Der Captain lüftet allein mit seinem eigenen Lüfter.</p>
+        </div>
+
+        <div class="mt-4 flex flex-wrap gap-2">
+          <button class="btn-ghost" :disabled="discovering" @click="discover">{{ discovering ? 'Sucht im Netzwerk …' : 'Im Netzwerk suchen' }}</button>
+          <button class="btn-ghost" @click="addMember()">Von Hand hinzufügen</button>
+          <span class="flex-1"></span>
+          <button v-if="dirty('crew')" class="btn-ghost" @click="revert('crew')">Verwerfen</button>
+          <button class="btn-primary" :disabled="!dirty('crew') || saving.crew" @click="save('crew')">Speichern</button>
+        </div>
+
+        <div v-if="found" class="mt-4 rounded-2xl border border-line/70 bg-deep/70 p-4">
+          <p class="text-sm font-semibold">Gefunden</p>
+          <p v-if="!found.length" class="mt-1 text-sm text-muted">Keine weiteren Vent-Intent-Geräte im Netz. Sind sie eingeschaltet und im selben WLAN?</p>
+          <ul class="mt-2 divide-y divide-line/60">
+            <li v-for="d in found" :key="d.host" class="flex items-center gap-3 py-2.5 text-sm">
+              <div class="min-w-0 flex-1"><p class="truncate font-medium">{{ d.name }}</p><p class="truncate text-xs text-muted">{{ d.host }} · {{ d.ip }}</p></div>
+              <span v-if="isMember(d.host)" class="text-xs text-muted">schon dabei</span>
+              <span v-else-if="d.role === 'captain'" class="text-xs text-sun">ist selbst Captain</span>
+              <button v-else class="btn-ghost !py-1.5" @click="addMember(d)">Hinzufügen</button>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">Der eigene Lüfter des Captains</h2>
+        <div class="mt-4 grid gap-3 sm:grid-cols-2">
+          <label class="field"><span class="label">Richtung</span>
+            <select class="input" v-model="draft.fan.dir"><option value="in">Zuluft (bläst herein)</option><option value="out">Abluft (bläst hinaus)</option></select></label>
+          <label class="field"><span class="label">Anteil an der Drehzahl</span>
+            <div class="unit"><input class="input" type="number" min="10" max="100" step="5" v-model.number="draft.fan.trim"><span>%</span></div>
+            <p class="hint">Mit dem Anteil gleichst du unterschiedlich starke Lüfter an, etwa wenn die Zuluft kräftiger ist als die Abluft.</p></label>
+        </div>
+        <div class="mt-4 flex justify-end gap-2">
+          <button class="btn-primary" :disabled="!dirty('fan') || saving.fan" @click="save('fan')">Speichern</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================== Control -->
+    <section v-if="isCaptain" v-show="tab === 'control'" class="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div class="card">
+        <h2 class="card-title">Wann wird gelüftet?</h2>
+        <p class="card-sub">Nur wenn Lüften den Raum wirklich trockener macht: Die Außenluft muss weniger Wasser tragen als die Luft im Raum.</p>
+        <div class="mt-4 grid gap-4 sm:grid-cols-2">
+          <label class="field"><span class="label">Ziel-Luftfeuchte</span>
+            <div class="unit"><input class="input" type="number" min="20" max="95" v-model.number="draft.control.target_rh"><span>%</span></div>
+            <p class="hint">Darunter ist der Raum trocken genug, die Lüfter ruhen.</p></label>
+          <label class="field"><span class="label">Schaltabstand Feuchte</span>
+            <div class="unit"><input class="input" type="number" min="0" max="20" step="0.5" v-model.number="draft.control.rh_hyst"><span>%</span></div>
+            <p class="hint">Einmal an, lüftet es bis so weit unter das Ziel.</p></label>
+          <label class="field"><span class="label">Einschalten ab</span>
+            <div class="unit"><input class="input" type="number" min="0" max="20" step="0.5" v-model.number="draft.control.dp_on"><span>K</span></div>
+            <p class="hint">Taupunkt außen so viel niedriger als innen.</p></label>
+          <label class="field"><span class="label">Ausschalten unter</span>
+            <div class="unit"><input class="input" type="number" min="-5" max="20" step="0.5" v-model.number="draft.control.dp_off"><span>K</span></div>
+            <p class="hint">Kleiner als der Einschaltwert, sonst taktet es.</p></label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">Wie stark?</h2>
+        <p class="card-sub">Je trockener die Außenluft, desto schneller drehen die Lüfter.</p>
+        <div class="mt-4 grid gap-4 sm:grid-cols-2">
+          <label class="field"><span class="label">Kleinste Drehzahl</span>
+            <div class="unit"><input class="input" type="number" min="1" max="100" step="5" v-model.number="draft.control.speed_min"><span>%</span></div>
+            <p class="hint">Direkt am Einschaltwert.</p></label>
+          <label class="field"><span class="label">Größte Drehzahl</span>
+            <div class="unit"><input class="input" type="number" min="1" max="100" step="5" v-model.number="draft.control.speed_max"><span>%</span></div>
+            <p class="hint">Auch die Drehzahl beim Boost.</p></label>
+          <label class="field"><span class="label">Volle Drehzahl ab</span>
+            <div class="unit"><input class="input" type="number" min="0" max="30" step="0.5" v-model.number="draft.control.dp_full"><span>K</span></div>
+            <p class="hint">Taupunkt-Differenz, ab der die größte Drehzahl läuft.</p></label>
+          <label class="field"><span class="label">Boost-Dauer</span>
+            <div class="unit"><input class="input" type="number" min="1" max="240" v-model.number="draft.control.boost_min"><span>min</span></div></label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">Schutz</h2>
+        <div class="mt-4 grid gap-4 sm:grid-cols-2">
+          <label class="field"><span class="label">Raum nicht kälter als</span>
+            <div class="unit"><input class="input" type="number" min="-20" max="30" step="0.5" v-model.number="draft.control.min_temp_in"><span>°C</span></div>
+            <p class="hint">Darunter bleibt es aus, damit der Raum nicht auskühlt.</p></label>
+          <label class="field"><span class="label">Nicht lüften unter</span>
+            <div class="unit"><input class="input" type="number" min="-40" max="30" step="0.5" v-model.number="draft.control.min_temp_out"><span>°C</span></div>
+            <p class="hint">Außentemperatur, Frostschutz für Leitungen.</p></label>
+          <label class="field sm:col-span-2"><span class="label">Messwerte gelten als veraltet nach</span>
+            <div class="unit"><input class="input" type="number" min="5" max="720" v-model.number="draft.control.stale_min"><span>min</span></div>
+            <p class="hint">Ohne frische Werte von innen und außen wird in der Automatik nicht gelüftet.</p></label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="flex items-center justify-between gap-3">
+          <h2 class="card-title">Ruhezeit</h2>
+          <label class="switch"><input type="checkbox" v-model="draft.control.quiet"><span></span></label>
+        </div>
+        <p class="card-sub">Begrenzt die Drehzahl der Automatik, zum Beispiel nachts.</p>
+        <div class="mt-4 grid grid-cols-2 gap-4" :class="draft.control.quiet ? '' : 'opacity-50'">
+          <label class="field"><span class="label">Von</span>
+            <input class="input" type="time" :value="minToTime(draft.control.quiet_from)" @change="draft.control.quiet_from = timeToMin($event.target.value)"></label>
+          <label class="field"><span class="label">Bis</span>
+            <input class="input" type="time" :value="minToTime(draft.control.quiet_to)" @change="draft.control.quiet_to = timeToMin($event.target.value)"></label>
+          <label class="field col-span-2"><span class="label">Höchste Drehzahl in der Ruhezeit</span>
+            <div class="unit"><input class="input" type="number" min="0" max="100" step="5" v-model.number="draft.control.quiet_max"><span>%</span></div>
+            <p class="hint">0 % schaltet die Lüfter in der Ruhezeit ganz ab.</p></label>
+        </div>
+        <p v-if="draft.control.quiet && !ctl.time_valid" class="hint !text-sun">Die Uhrzeit ist noch nicht bekannt (kein Internet für NTP?). Bis dahin gilt keine Ruhezeit.</p>
+      </div>
+
+      <div class="flex justify-end gap-2 md:col-span-2">
+        <button v-if="dirty('control')" class="btn-ghost" @click="revert('control')">Verwerfen</button>
+        <button class="btn-primary" :disabled="!dirty('control') || saving.control" @click="save('control')">Regelung speichern</button>
+      </div>
+    </section>
+
+    <!-- ============================================================== Sources -->
+    <section v-if="isCaptain" v-show="tab === 'sources'" class="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div v-for="side in [{ k: 'inside', label: 'Innen', sub: 'Temperatur und Luftfeuchte im Raum, der trocken werden soll.', opts: ['ha', 'mqtt', 'none'] }, { k: 'outside', label: 'Außen', sub: 'Die Luft, die beim Lüften hereinkommt.', opts: ['weather', 'ha', 'mqtt', 'none'] }]" :key="side.k" class="card">
+        <div class="flex items-start justify-between gap-3">
+          <div><h2 class="card-title">{{ side.label }}</h2><p class="card-sub">{{ side.sub }}</p></div>
+          <p class="shrink-0 text-right text-sm tabular-nums" :class="status[side.k].valid ? 'text-text' : 'text-muted'">
+            {{ num(status[side.k].t) }} °C<br>{{ num(status[side.k].rh, 0) }} %</p>
+        </div>
+
+        <div class="mt-4 grid grid-cols-2 gap-2" :class="side.opts.length === 4 ? 'sm:grid-cols-4' : 'sm:grid-cols-3'">
+          <button v-for="o in side.opts" :key="o" class="rounded-xl border px-2 py-2.5 text-sm font-semibold transition"
+                  :class="draft[side.k].source === o ? 'border-breeze bg-breeze/10 text-breeze' : 'border-line bg-deep text-muted hover:text-text'" @click="draft[side.k].source = o">{{ sourceLabel[o] }}</button>
+        </div>
+
+        <div v-if="draft[side.k].source === 'ha' || draft[side.k].source === 'mqtt'" class="mt-4 grid gap-4">
+          <label class="field"><span class="label">{{ draft[side.k].source === 'ha' ? 'Entity für die Temperatur' : 'Topic für die Temperatur' }}</span>
+            <input class="input font-mono" v-model.trim="draft[side.k].temp" autocapitalize="off" spellcheck="false" :placeholder="draft[side.k].source === 'ha' ? 'sensor.keller_temperatur' : 'keller/temperatur'"></label>
+          <label class="field"><span class="label">{{ draft[side.k].source === 'ha' ? 'Entity für die Luftfeuchte' : 'Topic für die Luftfeuchte' }}</span>
+            <input class="input font-mono" v-model.trim="draft[side.k].hum" autocapitalize="off" spellcheck="false" :placeholder="draft[side.k].source === 'ha' ? 'sensor.keller_luftfeuchte' : 'keller/luftfeuchte'">
+            <p class="hint">{{ sideHint(side.k) }}</p></label>
+          <p v-if="draft[side.k].source === 'mqtt' && !draft.mqtt.enabled" class="hint !mt-0 !text-sun">MQTT ist noch aus. Schalte es unter System ein.</p>
+        </div>
+
+        <div v-else-if="draft[side.k].source === 'weather'" class="mt-4">
+          <p class="text-sm">Standort: <b>{{ draft.weather.place || 'ohne Namen' }}</b> <span class="text-muted tabular-nums">({{ draft.weather.lat }}°, {{ draft.weather.lon }}°)</span></p>
+          <form class="mt-3 flex gap-2" @submit.prevent="searchPlace">
+            <input class="input" v-model="placeQuery" placeholder="Ort suchen, z. B. Hamburg">
+            <button class="btn-ghost shrink-0" :disabled="placeBusy">{{ placeBusy ? '…' : 'Suchen' }}</button>
+          </form>
+          <ul v-if="places" class="mt-2 divide-y divide-line/60 rounded-2xl border border-line bg-deep">
+            <li v-if="!places.length" class="px-3.5 py-3 text-sm text-muted">Nichts gefunden.</li>
+            <li v-for="p in places" :key="p.id"><button class="w-full px-3.5 py-2.5 text-left text-sm hover:bg-raised/60" @click="pickPlace(p)">
+              <span class="font-medium">{{ p.name }}</span> <span class="text-muted">{{ [p.admin1, p.country].filter(Boolean).join(', ') }}</span></button></li>
+          </ul>
+          <div class="mt-3 grid grid-cols-2 gap-3">
+            <label class="field"><span class="label">Breite</span><input class="input tabular-nums" type="number" step="0.0001" min="-90" max="90" v-model.number="draft.weather.lat"></label>
+            <label class="field"><span class="label">Länge</span><input class="input tabular-nums" type="number" step="0.0001" min="-180" max="180" v-model.number="draft.weather.lon"></label>
+          </div>
+          <p class="hint">Wetterdaten von Open-Meteo, ohne Konto und ohne Schlüssel, alle 10 Minuten. Ein eigener Sensor vor dem Lufteinlass ist genauer.</p>
+        </div>
+
+        <p v-else class="mt-4 text-sm text-muted">Ohne Quelle für {{ side.label.toLowerCase() }} kann die Automatik nicht entscheiden.</p>
+
+        <p v-if="status[side.k].error" class="mt-4 rounded-xl border border-sun/40 bg-sun/10 px-3 py-2 text-sm text-sun">{{ status[side.k].error }}</p>
+      </div>
+
+      <div class="card md:col-span-2">
+        <h2 class="card-title">Verbindung zu Home Assistant</h2>
+        <p class="card-sub">Nur nötig, wenn eine Quelle oben „Home Assistant“ ist. Das Token legst du in Home Assistant in deinem Profil unter Sicherheit → „Langlebige Zugriffstoken“ an.</p>
+        <div class="mt-4 grid gap-4 md:grid-cols-2">
+          <label class="field"><span class="label">Adresse</span>
+            <input class="input font-mono" v-model.trim="draft.ha.url" autocapitalize="off" spellcheck="false" placeholder="http://homeassistant.local:8123"></label>
+          <label class="field"><span class="label">Zugriffstoken</span>
+            <input class="input font-mono" type="password" v-model.trim="draft.ha.token" autocomplete="off" :placeholder="saved.ha.token_set ? 'gespeichert – leer lassen zum Behalten' : 'eyJ…'"></label>
+        </div>
+      </div>
+
+      <div class="flex justify-end gap-2 md:col-span-2">
+        <button v-if="dirty('inside', 'outside', 'ha', 'weather')" class="btn-ghost" @click="revert('inside', 'outside', 'ha', 'weather')">Verwerfen</button>
+        <button class="btn-primary" :disabled="!dirty('inside', 'outside', 'ha', 'weather') || saving.inside" @click="save('inside', 'outside', 'ha', 'weather')">Quellen speichern</button>
+      </div>
+    </section>
+
+    <!-- =============================================================== System -->
+    <section v-show="tab === 'system'" class="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div class="card">
+        <h2 class="card-title">Gerät</h2>
+        <div class="mt-4 grid gap-4">
+          <label class="field"><span class="label">Name</span><input class="input" v-model.trim="draft.device.name" maxlength="31"></label>
+          <label class="field"><span class="label">Name im Netzwerk</span>
+            <div class="unit"><input class="input font-mono !pr-16" v-model.trim="draft.device.hostname" maxlength="31" autocapitalize="off" spellcheck="false"><span>.local</span></div></label>
+          <div>
+            <span class="label">Rolle</span>
+            <div class="seg w-full">
+              <button class="flex-1" :aria-pressed="draft.device.role === 'captain'" @click="draft.device.role = 'captain'">Captain</button>
+              <button class="flex-1" :aria-pressed="draft.device.role === 'crew'" @click="draft.device.role = 'crew'">Crew</button>
+            </div>
+            <p class="hint">Der Captain misst und entscheidet. Crew-Geräte drehen so schnell, wie ihr Captain es vorgibt. Pro Anlage gibt es genau einen Captain.</p>
+          </div>
+          <label class="field"><span class="label">Zeitzone</span>
+            <select class="input" :value="tzCustom ? '' : draft.device.tz" @change="draft.device.tz = $event.target.value || draft.device.tz">
+              <option v-for="t in timezones" :key="t.tz" :value="t.tz">{{ t.label }}</option>
+              <option value="">Eigene (POSIX-TZ)</option>
+            </select>
+            <input v-if="tzCustom" class="input mt-2 font-mono" v-model.trim="draft.device.tz" spellcheck="false"></label>
+        </div>
+        <div class="mt-4 flex justify-end"><button class="btn-primary" :disabled="!dirty('device') || saving.device" @click="save('device')">Speichern</button></div>
+      </div>
+
+      <div class="card">
+        <div class="flex items-baseline justify-between"><h2 class="card-title">WLAN</h2>
+          <span class="text-xs text-muted tabular-nums">{{ status.net.connected ? status.net.ip + ' · ' + status.net.rssi + ' dBm' : 'nicht verbunden' }}</span></div>
+        <div class="mt-4 grid gap-4">
+          <label class="field"><span class="label">WLAN-Name (SSID)</span>
+            <div class="flex gap-2"><input class="input" v-model.trim="draft.wifi.ssid" autocapitalize="off" autocomplete="off">
+              <button class="btn-ghost shrink-0" :disabled="scanning" @click="scan">{{ scanning ? '…' : 'Suchen' }}</button></div></label>
+          <ul v-if="networks" class="-mt-2 max-h-44 divide-y divide-line/60 overflow-y-auto rounded-2xl border border-line bg-deep">
+            <li v-for="n in networks" :key="n.ssid"><button class="flex w-full items-center gap-3 px-3.5 py-2.5 text-left text-sm hover:bg-raised/60" @click="draft.wifi.ssid = n.ssid">
+              <span class="flex-1 truncate">{{ n.ssid }}</span><span class="text-xs text-muted tabular-nums">{{ n.rssi }} dBm</span></button></li>
+          </ul>
+          <label class="field"><span class="label">Passwort</span>
+            <input class="input" type="password" v-model="draft.wifi.password" autocomplete="off" :placeholder="saved.wifi.password_set ? 'gespeichert – leer lassen zum Behalten' : ''"></label>
+        </div>
+        <p class="hint">Findet das Gerät sein WLAN 30 Sekunden lang nicht, öffnet es das Einrichtungs-WLAN „{{ status.net.ap_ssid }}“ (Adresse 192.168.4.1).</p>
+        <div class="mt-4 flex justify-end"><button class="btn-primary" :disabled="!dirty('wifi') || saving.wifi" @click="save('wifi')">Speichern</button></div>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">Lüfter-Anschluss</h2>
+        <p class="card-sub">4-Pin-PWM-Lüfter. −1 heißt: nicht angeschlossen.</p>
+        <div class="mt-4 grid grid-cols-3 gap-3">
+          <label class="field"><span class="label">PWM</span><div class="unit"><input class="input !pr-3" type="number" min="-1" max="33" v-model.number="draft.fan.pin_pwm"></div></label>
+          <label class="field"><span class="label">Tacho</span><div class="unit"><input class="input !pr-3" type="number" min="-1" max="39" v-model.number="draft.fan.pin_tach"></div></label>
+          <label class="field"><span class="label">Schalter</span><div class="unit"><input class="input !pr-3" type="number" min="-1" max="33" v-model.number="draft.fan.pin_power"></div></label>
+        </div>
+        <p class="hint">GPIO-Nummern. „Schalter“ ist der MOSFET, der dem Lüfter den Strom nimmt (viele Lüfter drehen bei 0 % PWM weiter).</p>
+        <div class="mt-4 grid grid-cols-2 gap-3">
+          <label class="field"><span class="label">Tacho-Pulse je Umdrehung</span><input class="input tabular-nums" type="number" min="1" max="8" v-model.number="draft.fan.tach_ppr"></label>
+          <label class="field"><span class="label">Kleinstes PWM-Signal</span><div class="unit"><input class="input" type="number" min="0" max="90" step="5" v-model.number="draft.fan.min_pwm"><span>%</span></div></label>
+          <label v-if="!isCaptain" class="field col-span-2"><span class="label">Abschalten ohne Captain nach</span>
+            <div class="unit"><input class="input" type="number" min="0" max="3600" step="10" v-model.number="draft.fan.failsafe_s"><span>s</span></div>
+            <p class="hint">0 = läuft mit der letzten Drehzahl weiter.</p></label>
+        </div>
+        <label class="mt-4 flex items-center justify-between gap-3 text-sm"><span>PWM-Signal invertieren <span class="block text-xs text-muted">für Schaltungen mit Transistor am PWM-Ausgang</span></span>
+          <span class="switch"><input type="checkbox" v-model="draft.fan.invert"><span></span></span></label>
+        <div class="mt-4 flex justify-end"><button class="btn-primary" :disabled="!dirty('fan') || saving.fan" @click="save('fan')">Speichern</button></div>
+
+        <div class="mt-5 border-t border-line/60 pt-4">
+          <div class="flex items-baseline justify-between"><label for="test" class="text-sm font-semibold">Probelauf</label>
+            <span class="text-sm tabular-nums text-muted">{{ testSpeed }} % · {{ status.fan.has_tach ? num(status.fan.rpm, 0) + ' U/min' : 'kein Tacho' }}</span></div>
+          <input id="test" class="slider mt-1" type="range" min="0" max="100" step="5" v-model.number="testSpeed" @change="ctl.test_left_s > 0 && test(60)">
+          <div class="mt-2 flex gap-2">
+            <button class="btn-ghost flex-1" @click="test(60)">{{ ctl.test_left_s > 0 ? 'Läuft noch ' + ctl.test_left_s + ' s' : '60 Sekunden testen' }}</button>
+            <button class="btn-ghost" :disabled="!ctl.test_left_s" @click="test(0)">Stopp</button>
+          </div>
+          <p class="hint">Dreht nur den Lüfter an diesem Gerät, unabhängig von der Regelung.</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="flex items-center justify-between gap-3">
+          <h2 class="card-title">MQTT und Home Assistant</h2>
+          <label class="switch"><input type="checkbox" v-model="draft.mqtt.enabled"><span></span></label>
+        </div>
+        <p class="card-sub">Mit MQTT taucht das Gerät von selbst in Home Assistant auf: Modus, Drehzahl, Boost, alle Messwerte.</p>
+        <p class="mt-3 flex items-center gap-2 text-sm">
+          <span class="dot" :class="!status.mqtt.enabled ? 'bg-muted/40' : status.mqtt.connected ? 'bg-breeze' : 'bg-sun'"></span>
+          <span :class="status.mqtt.enabled && !status.mqtt.connected ? 'text-sun' : 'text-muted'">{{ !status.mqtt.enabled ? 'ausgeschaltet' : status.mqtt.connected ? 'verbunden' : (status.mqtt.error || 'verbindet …') }}</span>
+        </p>
+        <div class="mt-4 grid gap-4" :class="draft.mqtt.enabled ? '' : 'opacity-50'">
+          <label class="field"><span class="label">Broker</span><input class="input font-mono" v-model.trim="draft.mqtt.uri" autocapitalize="off" spellcheck="false" placeholder="mqtt://192.168.1.10:1883"></label>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="field"><span class="label">Benutzer</span><input class="input" v-model.trim="draft.mqtt.user" autocapitalize="off" autocomplete="off"></label>
+            <label class="field"><span class="label">Passwort</span><input class="input" type="password" v-model="draft.mqtt.password" autocomplete="off" :placeholder="saved.mqtt.password_set ? 'gespeichert' : ''"></label>
+            <label class="field"><span class="label">Basis-Topic</span><input class="input font-mono" v-model.trim="draft.mqtt.base_topic" autocapitalize="off" spellcheck="false"></label>
+            <label class="field"><span class="label">Discovery-Präfix</span><input class="input font-mono" v-model.trim="draft.mqtt.discovery_prefix" autocapitalize="off" spellcheck="false"></label>
+          </div>
+        </div>
+        <div class="mt-4 flex justify-end"><button class="btn-primary" :disabled="!dirty('mqtt') || saving.mqtt" @click="save('mqtt')">Speichern</button></div>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">Firmware</h2>
+        <p class="card-sub">Version {{ status.fw }}. Lade eine <span class="font-mono">vent_intent.bin</span> hoch; startet sie nicht sauber, kehrt das Gerät zur alten Version zurück.</p>
+        <label class="mt-4 flex cursor-pointer items-center gap-3 rounded-2xl border border-dashed border-line bg-deep px-4 py-4 text-sm hover:border-breeze/60">
+          <input type="file" accept=".bin" class="sr-only" @change="otaFile = $event.target.files[0] || null">
+          <span class="flex-1 truncate" :class="otaFile ? 'text-text' : 'text-muted'">{{ otaFile ? otaFile.name + ' · ' + num(otaFile.size / 1048576) + ' MB' : 'Firmware-Datei wählen …' }}</span>
+        </label>
+        <div v-if="otaProgress !== null" class="mt-3 h-2 overflow-hidden rounded-full bg-raised"><div class="h-full bg-breeze transition-[width]" :style="{ width: otaProgress + '%' }"></div></div>
+        <div class="mt-4 flex flex-wrap justify-end gap-2">
+          <button class="btn-ghost" @click="restart">Neu starten</button>
+          <button class="btn-primary" :disabled="!otaFile || otaProgress !== null" @click="upload">{{ otaProgress !== null ? otaProgress + ' %' : 'Aktualisieren' }}</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">Info</h2>
+        <dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+          <dt class="text-muted">Adresse</dt><dd class="truncate text-right font-mono">{{ status.net.hostname }}.local</dd>
+          <dt class="text-muted">IP</dt><dd class="text-right font-mono">{{ status.net.ip || '–' }}</dd>
+          <dt class="text-muted">MAC</dt><dd class="text-right font-mono">{{ status.net.mac }}</dd>
+          <dt class="text-muted">Läuft seit</dt><dd class="text-right">{{ duration(status.uptime_s) }}</dd>
+          <dt class="text-muted">Freier Speicher</dt><dd class="text-right tabular-nums">{{ num(status.heap_free / 1024, 0) }} kB</dd>
+          <dt class="text-muted">ESP-IDF</dt><dd class="text-right">{{ status.idf }}</dd>
+        </dl>
+        <div class="mt-5 border-t border-line/60 pt-4">
+          <p class="text-sm font-semibold">Auf Werkseinstellungen zurücksetzen</p>
+          <p class="hint !mt-1">Löscht alle Einstellungen samt WLAN. Tippe RESET zur Bestätigung.</p>
+          <div class="mt-2 flex gap-2">
+            <input class="input font-mono" v-model="resetConfirm" placeholder="RESET" autocapitalize="characters" spellcheck="false">
+            <button class="btn-danger shrink-0" :disabled="resetConfirm !== 'RESET'" @click="factoryReset">Zurücksetzen</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    </template>
+  </main>
+
+  <div v-else class="mx-auto mt-24 w-24 opacity-70"><fan-icon :speed="35"></fan-icon></div>
+
+  <!-- ====================================================== Mobile tab bar -->
+  <nav v-if="ready && !setup" class="fixed inset-x-0 bottom-0 z-30 flex border-t border-line/60 bg-ink/90 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden" role="tablist">
+    <button v-for="t in tabs" :key="t.id" class="tab-bottom" role="tab" :aria-selected="tab === t.id" @click="tab = t.id">
+      <svg viewBox="0 0 24 24" class="size-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path v-if="t.id === 'live'" d="M3 12h4l2.5-6 4 12 2.5-6h5"/>
+        <path v-else-if="t.id === 'crew'" d="M8 11a3 3 0 100-6 3 3 0 000 6zm8 0a3 3 0 100-6 3 3 0 000 6zM2.5 19c.6-3 2.8-4.5 5.5-4.5s4.900 1.500 5.500 4.500M15 14.600c3-.5 5.700.900 6.500 4.400"/>
+        <path v-else-if="t.id === 'control'" d="M4 7h9m4 0h3M4 17h3m4 0h9M15 4.500v5M9 14.500v5"/>
+        <path v-else-if="t.id === 'sources'" d="M12 3.500c3 3.600 5.500 6.600 5.500 10a5.500 5.500 0 01-11 0c0-3.400 2.500-6.400 5.500-10z"/>
+        <path v-else d="M12 9a3 3 0 100 6 3 3 0 000-6zm0-6v2.500m0 13V21m9-9h-2.500M5.500 12H3m15.400-6.400l-1.800 1.800M7.400 16.600l-1.800 1.800m12.800 0l-1.800-1.800M7.400 7.400L5.600 5.600"/>
+      </svg>
+      {{ t.label }}
+    </button>
+  </nav>
+
+  <!-- =============================================================== Toasts -->
+  <div class="pointer-events-none fixed inset-x-0 bottom-24 z-40 flex flex-col items-center gap-2 px-4 md:bottom-8">
+    <div v-for="t in toasts" :key="t.id" class="animate-pop rounded-2xl border px-4 py-2.5 text-sm font-semibold shadow-xl"
+         :class="t.type === 'error' ? 'border-rose/50 bg-rose text-ink' : 'border-breeze/50 bg-breeze text-ink'">{{ t.text }}</div>
+  </div>
+</div>
+
+<script src="vue.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
